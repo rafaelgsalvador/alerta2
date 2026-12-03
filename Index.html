@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Alerta de Aproximação</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0d10;--ink:#f2f4f7;--mut:#9aa3ae;--ok:#36c5f0;--warn:#ffb020;--bad:#ff3b30;--panel:rgba(11,13,16,.78)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit}
+button{min-height:48px;padding:0 18px;border-radius:12px;border:1px solid #2a3038;background:#161a20;color:var(--ink);font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
+button.primary{background:var(--ok);border-color:var(--ok);color:#05222d;font-size:18px;min-height:56px;width:100%}
+button:disabled{opacity:.5}
+#stage{position:fixed;inset:0;background:#000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#ov{position:absolute;inset:0;width:100%;height:100%}
+#frame{position:absolute;inset:0;pointer-events:none;border:0 solid transparent;transition:border-color .1s}
+#frame.l1{border-width:10px;border-color:var(--warn)}
+#frame.l2{border-width:18px;border-color:var(--bad);animation:pulse .25s steps(2) infinite}
+@keyframes pulse{50%{border-color:transparent}}
+@media(prefers-reduced-motion:reduce){#frame.l2{animation:none}}
+#dim{position:absolute;inset:0;background:#000;display:grid;place-items:end center;padding-bottom:110px;color:#3a424c;font-size:14px}
+#dim[hidden]{display:none}
+#hud{position:absolute;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;padding:12px 16px;border-radius:16px;background:var(--panel);min-width:190px}
+.chip{align-self:flex-start;padding:4px 12px;border-radius:999px;font-weight:700;font-size:15px;background:#1d2a33;color:var(--ok)}
+.chip.l1{background:var(--warn);color:#2a1a00}
+.chip.l2{background:var(--bad);color:#fff}
+.chip.off{background:#22272e;color:var(--mut)}
+.read b{display:block;font-size:44px;line-height:1.05;font-variant-numeric:tabular-nums;font-weight:700}
+.read span{font-size:13px;color:var(--mut)}
+.read.small b{font-size:24px}
+.mini{font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums}
+#bar{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;max-width:calc(100% - 24px)}
+#bar button{background:var(--panel)}
+#start,#cfg{position:fixed;inset:0;overflow-y:auto;background:var(--bg);padding:max(20px,env(safe-area-inset-top)) 16px 24px}
+#start[hidden],#cfg[hidden]{display:none}
+.card{max-width:560px;margin:0 auto}
+.logo{display:flex;align-items:center;gap:14px;margin:8px 0 4px}
+.logo svg{flex:none}
+h1{font-size:32px;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:24px;margin:0 0 12px}
+p{margin:10px 0}
+ol{padding-left:22px;margin:14px 0 20px}
+li{margin:6px 0}
+.msg{min-height:24px;color:var(--warn);font-weight:600}
+.note{font-size:14px;color:var(--mut);border-top:1px solid #222831;padding-top:12px;margin-top:18px}
+#cfg{background:rgba(11,13,16,.97)}
+.row{display:grid;gap:6px;padding:14px 0;border-bottom:1px solid #1e242c}
+.row label{font-weight:600}
+.row small{color:var(--mut);font-size:13px}
+.row .val{float:right;color:var(--ok);font-variant-numeric:tabular-nums;font-weight:600}
+select{min-height:48px;border-radius:10px;border:1px solid #2a3038;background:#161a20;color:var(--ink);padding:0 12px;font-size:16px}
+input[type=range]{width:100%;height:40px;accent-color:var(--ok)}
+.check{display:flex;align-items:center;gap:12px}
+.check input{width:24px;height:24px;accent-color:var(--ok)}
+.actions{display:flex;gap:10px;margin-top:18px}
+.actions button{flex:1}
+@media(max-height:420px){.read b{font-size:34px}#hud{padding:8px 12px;gap:3px}.read.small b{font-size:20px}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" playsinline muted></video>
+  <canvas id="ov"></canvas>
+  <div id="dim" hidden>Tela escura · toque para ver a câmera</div>
+  <div id="frame"></div>
+  <div id="hud" aria-live="polite">
+    <div id="state" class="chip off">Parado</div>
+    <div class="read"><b id="ttc">—</b><span>tempo até o obstáculo</span></div>
+    <div class="read small"><b id="spd">—</b><span>km/h pelo GPS</span></div>
+    <div class="mini" id="info"></div>
+  </div>
+  <div id="bar">
+    <button id="btnDim" type="button">Tela escura</button>
+    <button id="btnTest" type="button">Testar som</button>
+    <button id="btnCfg" type="button">Ajustes</button>
+    <button id="btnStop" type="button">Parar</button>
+  </div>
+</div>
+
+<section id="start">
+  <div class="card">
+    <div class="logo">
+      <svg width="56" height="56" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#161a20"/><path d="M18 44h28M20 44v-9l4-9h16l4 9v9" fill="none" stroke="#f2f4f7" stroke-width="3.5" stroke-linejoin="round"/><circle cx="25" cy="38" r="2.5" fill="#ffb020"/><circle cx="39" cy="38" r="2.5" fill="#ffb020"/><path d="M14 20a24 24 0 0 1 36 0M20 14a16 16 0 0 1 24 0" fill="none" stroke="#36c5f0" stroke-width="3.5" stroke-linecap="round"/></svg>
+      <h1>Alerta de Aproximação</h1>
+    </div>
+    <p>A câmera acompanha o veículo, a moto ou o pedestre à sua frente e apita quando você se aproxima rápido demais. Os bipes aceleram conforme o risco aumenta e viram som contínuo perto da colisão.</p>
+    <ol>
+      <li>Fixe o celular <b>deitado (horizontal)</b> no para-brisa, centralizado, com a câmera traseira livre.</li>
+      <li>Deixe o celular no carregador, porque a detecção gasta bastante bateria.</li>
+      <li>Na primeira vez é preciso internet para baixar o modelo de detecção (cerca de 7 MB). Depois o app funciona sem internet.</li>
+      <li>Permita a <b>câmera</b> e a <b>localização</b>. O GPS serve para silenciar o app quando o carro está parado ou devagar.</li>
+    </ol>
+    <button id="btnGo" class="primary" type="button">Iniciar</button>
+    <p id="msg" class="msg" role="status"></p>
+    <p class="note">É um alerta auxiliar: o app não freia o carro e não substitui a atenção ao volante. Não mexa no celular com o carro em movimento.</p>
+  </div>
+</section>
+
+<section id="cfg" hidden>
+  <div class="card">
+    <h2>Ajustes</h2>
+    <div class="row">
+      <label for="cWarn">Antecedência do alerta</label>
+      <select id="cWarn">
+        <option value="2">Baixa: avisa com 2,0 s</option>
+        <option value="2.7">Média: avisa com 2,7 s</option>
+        <option value="3.5">Alta: avisa com 3,5 s</option>
+      </select>
+      <small>Com mais antecedência o aviso chega mais cedo, mas aparecem mais alarmes falsos. O som contínuo sempre começa abaixo de 1,2 s.</small>
+    </div>
+    <div class="row">
+      <label for="cSpd">Alertar só acima de</label>
+      <select id="cSpd">
+        <option value="0">Sempre (ignora o GPS)</option>
+        <option value="10">10 km/h</option>
+        <option value="15">15 km/h</option>
+        <option value="20">20 km/h</option>
+        <option value="30">30 km/h</option>
+      </select>
+      <small>Evita bipes no trânsito parado e em manobras.</small>
+    </div>
+    <div class="row">
+      <label for="cCorr">Largura do corredor <span class="val" id="vCorr"></span></label>
+      <input id="cCorr" type="range" min="20" max="70" step="1">
+      <small>Faixa central da imagem considerada como a sua pista (as linhas tracejadas).</small>
+    </div>
+    <div class="row">
+      <label for="cOff">Posição do corredor <span class="val" id="vOff"></span></label>
+      <input id="cOff" type="range" min="-25" max="25" step="1">
+      <small>Use se o celular não estiver fixado bem no centro do para-brisa.</small>
+    </div>
+    <div class="row">
+      <label for="cMin">Ignorar objetos menores que <span class="val" id="vMin"></span></label>
+      <input id="cMin" type="range" min="2" max="15" step="1">
+      <small>Em % da largura da imagem. Um carro a uns 40 m ocupa cerca de 3%.</small>
+    </div>
+    <div class="row">
+      <label for="cVol">Volume <span class="val" id="vVol"></span></label>
+      <input id="cVol" type="range" min="10" max="100" step="5">
+    </div>
+    <div class="row">
+      <label class="check"><input id="cBox" type="checkbox"> Mostrar caixas de detecção</label>
+    </div>
+    <div class="actions">
+      <button id="btnReset" type="button">Restaurar padrão</button>
+      <button id="btnClose" type="button" class="primary">Fechar</button>
+    </div>
+  </div>
+</section>
+
+<script type="module">
+{
+function iou(a, b) {
+  const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const u = a.w * a.h + b.w * b.h - i;
+  return u > 0 ? i / u : 0;
+}
+class Tracker {
+  constructor(winMs = 700) { this.win = winMs / 1000; this.reset(); }
+  reset() { this.box = null; this.hist = []; this.k = 0; this.ttc = Infinity; this.seen = 0; }
+  miss(t) { if (this.box && t - this.seen > 500) this.reset(); }
+  update(box, t) {
+    if (this.box && iou(this.box, box) < 0.2) this.reset();
+    this.box = box; this.seen = t;
+    const ts = t / 1000;
+    this.hist.push([ts, Math.log(box.w * box.h) / 2]);
+    while (this.hist.length && this.hist[0][0] < ts - this.win) this.hist.shift();
+    const n = this.hist.length;
+    if (n < 6 || this.hist[n - 1][0] - this.hist[0][0] < 0.3) { this.k = 0; this.ttc = Infinity; return this.ttc; }
+    let mx = 0, my = 0;
+    for (const [x, y] of this.hist) { mx += x; my += y; }
+    mx /= n; my /= n;
+    let sxy = 0, sxx = 0;
+    for (const [x, y] of this.hist) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
+    this.k = sxx > 0 ? sxy / sxx : 0;
+    const raw = this.k > 0.12 ? Math.max(0.05, 1 / this.k - (ts - mx)) : Infinity;
+    this.ttc = isFinite(raw) && isFinite(this.ttc) ? this.ttc * 0.4 + raw * 0.6 : raw;
+    return this.ttc;
+  }
+}
+function levelFor(ttc, sizePct, cfg) {
+  if (!(sizePct >= cfg.minSize)) return 0;
+  if (ttc <= cfg.crit) return 2;
+  if (ttc <= cfg.warn) return 1;
+  return 0;
+}
+class Debounce {
+  constructor(up = 180, down = 450) { this.up = up; this.down = down; this.shown = 0; this.cand = 0; this.since = 0; }
+  step(level, t) {
+    if (level !== this.cand) { this.cand = level; this.since = t; }
+    const hold = level > this.shown ? this.up : this.down;
+    if (level !== this.shown && t - this.since >= hold) this.shown = level;
+    return this.shown;
+  }
+}
+function beepInterval(ttc, cfg) {
+  const f = Math.min(1, Math.max(0, (ttc - cfg.crit) / (cfg.warn - cfg.crit)));
+  return 140 + f * 560;
+}
+
+const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+const CLASSES = ['car', 'truck', 'bus', 'motorcycle', 'person', 'bicycle'];
+const NOMES = { car: 'carro', truck: 'caminhão', bus: 'ônibus', motorcycle: 'moto', person: 'pedestre', bicycle: 'bicicleta' };
+const CRIT = 1.2;
+const HORIZ = 0.35;
+const DEF = { warn: 2.7, minSpeed: 15, corr: 40, off: 0, minSize: 3, vol: 80, boxes: true };
+const KEY = 'alerta-aprox-cfg';
+
+const $ = id => document.getElementById(id);
+const video = $('cam'), cv = $('ov'), g = cv.getContext('2d');
+const fmt = (n, d = 1) => n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let cfg = load();
+let detector = null, stream = null, running = false, wl = null, gpsId = null;
+let speed = null, speedAt = 0, lastFix = null;
+let lastVT = -1, lastTs = 0, frames = 0, fpsT = 0, fps = 0;
+const tracker = new Tracker(700), deb = new Debounce();
+
+function load() { try { return { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...DEF }; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { } }
+function msg(t) { $('msg').textContent = t; }
+
+const snd = {
+  ctx: null, out: null, tone: null, last: 0,
+  init() {
+    if (this.ctx) return;
+    const C = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new C(); this.out = this.ctx.createGain(); this.out.connect(this.ctx.destination); this.vol();
+  },
+  vol() { if (this.out) this.out.gain.value = (cfg.vol / 100) ** 1.5; },
+  beep(f = 1150, d = 0.08) {
+    const c = this.ctx; if (!c) return;
+    const o = c.createOscillator(), e = c.createGain(), t = c.currentTime;
+    o.type = 'square'; o.frequency.value = f;
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(0.55, t + 0.005);
+    e.gain.setValueAtTime(0.55, t + d - 0.01); e.gain.linearRampToValueAtTime(0, t + d);
+    o.connect(e).connect(this.out); o.start(t); o.stop(t + d + 0.02);
+  },
+  cont(on) {
+    const c = this.ctx; if (!c) return;
+    if (on && !this.tone) {
+      const o = c.createOscillator(), e = c.createGain();
+      o.type = 'square'; o.frequency.value = 1500; e.gain.value = 0.5;
+      o.connect(e).connect(this.out); o.start(); this.tone = o;
+    } else if (!on && this.tone) { this.tone.stop(); this.tone = null; }
+  }
+};
+
+async function makeDetector() {
+  const { ObjectDetector, FilesetResolver } = await import(CDN + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(CDN + '/wasm');
+  const opts = delegate => ({
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: 'VIDEO', scoreThreshold: 0.35, maxResults: 8, categoryAllowlist: CLASSES
+  });
+  try { return await ObjectDetector.createFromOptions(files, opts('GPU')); }
+  catch { return await ObjectDetector.createFromOptions(files, opts('CPU')); }
+}
+
+function haversine(a, b) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLa = (b.latitude - a.latitude) * r, dLo = (b.longitude - a.longitude) * r;
+  const s = Math.sin(dLa / 2) ** 2 + Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function startGps() {
+  if (!navigator.geolocation || gpsId !== null) return;
+  gpsId = navigator.geolocation.watchPosition(p => {
+    let v = p.coords.speed;
+    if (v === null || Number.isNaN(v)) {
+      if (lastFix) { const dt = (p.timestamp - lastFix.timestamp) / 1000; if (dt > 0.5) v = haversine(lastFix.coords, p.coords) / dt; }
+    }
+    lastFix = p;
+    if (v !== null && !Number.isNaN(v)) { speed = v * 3.6; speedAt = performance.now(); }
+  }, () => { speed = null; }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+}
+function stopGps() { if (gpsId !== null) navigator.geolocation.clearWatch(gpsId); gpsId = null; speed = null; lastFix = null; }
+const curSpeed = () => (speed !== null && performance.now() - speedAt < 5000 ? speed : null);
+
+async function wake() { try { wl = await navigator.wakeLock?.request('screen'); } catch { wl = null; } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) wake(); });
+
+async function start() {
+  const btn = $('btnGo'); btn.disabled = true;
+  snd.init(); try { await snd.ctx.resume(); } catch { }
+  snd.beep(900, 0.05);
+  try { document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => { }); } catch { }
+  msg('Abrindo a câmera…');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+    });
+  } catch (e) {
+    msg(window.isSecureContext ? 'Sem acesso à câmera. Libere a câmera para este site nas configurações do Chrome.' : 'A câmera só funciona em endereço https://.');
+    btn.disabled = false; return;
+  }
+  video.srcObject = stream;
+  try { await video.play(); } catch { }
+  if (!detector) {
+    msg('Carregando o modelo de detecção… (só demora na primeira vez)');
+    try { detector = await makeDetector(); }
+    catch (e) { msg('Não foi possível carregar o modelo. Na primeira vez é preciso estar com internet.'); stopCam(); btn.disabled = false; return; }
+  }
+  startGps(); await wake();
+  try { await screen.orientation?.lock?.(screen.orientation.type); } catch { }
+  msg(''); btn.disabled = false; $('start').hidden = true;
+  tracker.reset(); running = true; fpsT = performance.now(); frames = 0;
+  resize(); requestAnimationFrame(loop);
+}
+function stopCam() { stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
+function stop() {
+  running = false; snd.cont(false); stopCam(); stopGps();
+  try { wl?.release(); } catch { } wl = null;
+  try { screen.orientation?.unlock?.(); } catch { }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+  setHud(0, Infinity, false, null); $('frame').className = ''; g.clearRect(0, 0, cv.width, cv.height);
+  $('start').hidden = false;
+}
+
+function loop() {
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (video.readyState < 2 || video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  let now = performance.now(); if (now <= lastTs) now = lastTs + 1; lastTs = now;
+  let res;
+  try { res = detector.detectForVideo(video, now); } catch { return; }
+  frames++;
+  if (now - fpsT >= 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; }
+  step(res.detections || [], now);
+}
+
+function step(dets, now) {
+  const W = video.videoWidth, H = video.videoHeight;
+  const cx = W * (0.5 + cfg.off / 100), half = W * cfg.corr / 200;
+  const boxes = dets.map(d => {
+    const b = d.boundingBox, c = d.categories[0] || {};
+    return { x: b.originX, y: b.originY, w: b.width, h: b.height, c: c.categoryName || '', s: c.score || 0 };
+  });
+  const cand = boxes.filter(b => Math.abs(b.x + b.w / 2 - cx) <= half && b.y + b.h >= H * HORIZ);
+  const tgt = cand.reduce((a, b) => (!a || b.w * b.h > a.w * a.h ? b : a), null);
+  let ttc = Infinity;
+  if (tgt) ttc = tracker.update(tgt, now); else tracker.miss(now);
+  const v = curSpeed();
+  const muted = cfg.minSpeed > 0 && v !== null && v < cfg.minSpeed;
+  const raw = muted || !tgt ? 0 : levelFor(ttc, tgt.w / W * 100, { warn: cfg.warn, crit: CRIT, minSize: cfg.minSize });
+  const lvl = deb.step(raw, now);
+  sound(lvl, ttc, now);
+  draw(boxes, tgt, lvl, ttc, cx, half, W, H);
+  setHud(lvl, ttc, muted, tgt);
+}
+
+function sound(lvl, ttc, t) {
+  if (lvl === 2) { snd.cont(true); return; }
+  snd.cont(false);
+  if (lvl === 1 && t - snd.last >= beepInterval(isFinite(ttc) ? ttc : cfg.warn, { warn: cfg.warn, crit: CRIT })) { snd.beep(); snd.last = t; }
+}
+
+let dpr = 1;
+function resize() { dpr = window.devicePixelRatio || 1; cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr; }
+const ro = new ResizeObserver(resize); ro.observe(cv);
+
+function draw(boxes, tgt, lvl, ttc, cx, half, W, H) {
+  const cw = cv.width, ch = cv.height;
+  g.clearRect(0, 0, cw, ch);
+  if (!W || !H) return;
+  const sc = Math.max(cw / W, ch / H), dx = (cw - W * sc) / 2, dy = (ch - H * sc) / 2;
+  const X = x => x * sc + dx, Y = y => y * sc + dy;
+  g.lineWidth = 2 * dpr; g.setLineDash([10 * dpr, 10 * dpr]); g.strokeStyle = 'rgba(54,197,240,.55)';
+  for (const x of [cx - half, cx + half]) { g.beginPath(); g.moveTo(X(x), Y(H * HORIZ)); g.lineTo(X(x), Y(H)); g.stroke(); }
+  g.setLineDash([]);
+  if (!cfg.boxes) return;
+  g.font = `600 ${15 * dpr}px system-ui,sans-serif`; g.textBaseline = 'bottom';
+  for (const b of boxes) {
+    const isT = b === tgt;
+    const col = !isT ? 'rgba(255,255,255,.45)' : lvl === 2 ? '#ff3b30' : lvl === 1 ? '#ffb020' : '#36c5f0';
+    g.strokeStyle = col; g.lineWidth = (isT ? 4 : 1.5) * dpr;
+    g.strokeRect(X(b.x), Y(b.y), b.w * sc, b.h * sc);
+    if (isT) {
+      const label = (NOMES[b.c] || b.c) + (isFinite(ttc) && ttc < 10 ? ' · ' + fmt(ttc) + ' s' : '');
+      const tw = g.measureText(label).width + 12 * dpr, ty = Math.max(Y(b.y), 22 * dpr);
+      g.fillStyle = col; g.fillRect(X(b.x), ty - 22 * dpr, tw, 22 * dpr);
+      g.fillStyle = lvl === 1 ? '#2a1a00' : lvl === 2 ? '#fff' : '#05222d';
+      g.fillText(label, X(b.x) + 6 * dpr, ty - 3 * dpr);
+    }
+  }
+}
+
+function setHud(lvl, ttc, muted, tgt) {
+  const st = $('state'), v = curSpeed();
+  let txt = 'Monitorando', cls = 'chip';
+  if (!running) { txt = 'Parado'; cls = 'chip off'; }
+  else if (muted) { txt = `Pausado abaixo de ${cfg.minSpeed} km/h`; cls = 'chip off'; }
+  else if (lvl === 2) { txt = 'PERIGO'; cls = 'chip l2'; }
+  else if (lvl === 1) { txt = 'Atenção'; cls = 'chip l1'; }
+  else if (!tgt) txt = 'Pista livre';
+  if (st.textContent !== txt) st.textContent = txt;
+  st.className = cls;
+  $('ttc').textContent = running && isFinite(ttc) && ttc < 10 ? fmt(ttc) + ' s' : '—';
+  $('spd').textContent = v === null ? '—' : fmt(v, 0);
+  $('info').textContent = running ? `${fmt(fps, 0)} quadros/s` + (v === null && gpsId !== null ? ' · aguardando GPS' : '') : '';
+  $('frame').className = running && lvl ? 'l' + lvl : '';
+}
+
+function fillCfg() {
+  $('cWarn').value = String(cfg.warn); $('cSpd').value = String(cfg.minSpeed);
+  $('cCorr').value = cfg.corr; $('cOff').value = cfg.off; $('cMin').value = cfg.minSize; $('cVol').value = cfg.vol;
+  $('cBox').checked = cfg.boxes; labels();
+}
+function labels() {
+  $('vCorr').textContent = cfg.corr + '%';
+  $('vOff').textContent = cfg.off === 0 ? 'centro' : (cfg.off > 0 ? '+' : '') + cfg.off + '%';
+  $('vMin').textContent = cfg.minSize + '%';
+  $('vVol').textContent = cfg.vol + '%';
+}
+const bind = (id, key, num = true) => $(id).addEventListener('input', e => {
+  cfg[key] = e.target.type === 'checkbox' ? e.target.checked : num ? Number(e.target.value) : e.target.value;
+  save(); labels(); if (key === 'vol') snd.vol();
+});
+bind('cWarn', 'warn'); bind('cSpd', 'minSpeed'); bind('cCorr', 'corr'); bind('cOff', 'off');
+bind('cMin', 'minSize'); bind('cVol', 'vol'); bind('cBox', 'boxes');
+
+$('btnGo').addEventListener('click', start);
+$('btnStop').addEventListener('click', stop);
+$('btnCfg').addEventListener('click', () => { fillCfg(); $('cfg').hidden = false; });
+$('btnClose').addEventListener('click', () => { $('cfg').hidden = true; });
+$('btnReset').addEventListener('click', () => { cfg = { ...DEF }; save(); fillCfg(); snd.vol(); });
+$('btnTest').addEventListener('click', async () => {
+  snd.init(); try { await snd.ctx.resume(); } catch { }
+  [0, 350, 600, 800, 950].forEach(ms => setTimeout(() => snd.beep(), ms));
+  setTimeout(() => snd.cont(true), 1100); setTimeout(() => snd.cont(false), 1700);
+});
+$('btnDim').addEventListener('click', () => { $('dim').hidden = false; });
+$('dim').addEventListener('click', () => { $('dim').hidden = true; });
+
+fillCfg();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+</script>
+</body>
+</html>
